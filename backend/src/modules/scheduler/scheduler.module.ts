@@ -43,26 +43,19 @@ export class SchedulerService implements OnModuleInit {
 
     try {
       const todayIso = new Date().toISOString().slice(0, 10);
-      await this.analyticsQueue.add(
-        'scheduled-maintenance',
-        { dateIso: todayIso, task: 'due_reviews' },
-        { repeat: { pattern: '0 6 * * *' }, jobId: 'repeat:due-reviews', removeOnComplete: 50 },
-      );
-      await this.analyticsQueue.add(
-        'scheduled-maintenance',
-        { dateIso: todayIso, task: 'expire_duels' },
-        { repeat: { pattern: '*/30 * * * *' }, jobId: 'repeat:expire-duels', removeOnComplete: 50 },
-      );
-      await this.analyticsQueue.add(
-        'scheduled-maintenance',
-        { dateIso: todayIso, task: 'settle_leagues' },
-        { repeat: { pattern: '15 * * * *' }, jobId: 'repeat:settle-leagues', removeOnComplete: 50 },
-      );
-      await this.analyticsQueue.add(
-        'scheduled-maintenance',
-        { dateIso: todayIso, task: 'daily_rollup' },
-        { repeat: { pattern: '30 23 * * *' }, jobId: 'repeat:daily-rollup', removeOnComplete: 50 },
-      );
+      const jobs = [
+        { id: 'due-reviews', task: 'due_reviews', pattern: '0 6 * * *' },
+        { id: 'expire-duels', task: 'expire_duels', pattern: '*/30 * * * *' },
+        { id: 'settle-leagues', task: 'settle_leagues', pattern: '15 * * * *' },
+        { id: 'daily-rollup', task: 'daily_rollup', pattern: '30 23 * * *' },
+      ] as const;
+      for (const job of jobs) {
+        await this.analyticsQueue.upsertJobScheduler(job.id, { pattern: job.pattern }, {
+          name: 'scheduled-maintenance',
+          data: { dateIso: todayIso, task: job.task },
+          opts: { removeOnComplete: 50 },
+        });
+      }
       this.logger.log('Phase 5 BullMQ repeatable scheduled jobs registered.');
     } catch (err) {
       this.logger.warn(
