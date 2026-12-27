@@ -1,6 +1,17 @@
 name: BARGONJ CI/CD Pipeline
 
 on:
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: "Explicit deployment target (default: verification only)"
+        type: choice
+        options: [verify-only, staging, production]
+        default: verify-only
+
+permissions:
+  contents: read
+
   pull_request:
     branches: [main, staging]
   push:
@@ -19,18 +30,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      - name: Install frontend dependencies
+      - name: Regenerate exported frontend lockfile
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            echo "::warning::Missing package-lock.json — commit a lockfile for deterministic CI builds."
-            npm install --no-audit --no-fund
-          fi
+          rm package-lock.json
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Save regenerated lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-lockfile
+          path: package-lock.json
+          if-no-files-found: error
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
       - name: Frontend typecheck
         run: npm run lint
       - name: Run unit & integration contract tests
-        run: bash scripts/ops.sh test
+        run: |
+          bash scripts/ops.sh test
+          npx tsx --test src/utils/*.test.ts
       - name: Verify zero external CDN font/script references
         run: |
           if grep -rnIE 'fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com' index.html src; then
@@ -53,28 +70,38 @@ jobs:
           npm run build
           test -f dist/index.html
           test -d dist/src/assets/images
-      - name: Backend Prisma validation, typecheck & build
+  verify-backend:
+    name: Backend dependencies, Prisma, build and tests
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install and verify backend
         working-directory: backend
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            echo "::warning::Missing backend/package-lock.json — commit a lockfile for deterministic CI builds."
-            npm install --no-audit --no-fund
-          fi
+          npm ci --no-audit --no-fund
           test -f prisma/migrations/migration_lock.toml
           test -f .env.production.example
-          npx prisma validate
-          npx prisma generate
+          npm run prisma:validate
+          npm run prisma:generate
           npm run typecheck
           npm run build
+          npm test
+          npm audit --omit=dev --audit-level=high
 
   verify-infra:
     name: Validate Scripts, Compose & Multi-Stage Docker Images
-    needs: verify
+    needs: [verify, verify-backend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-lockfile
       - name: Check bash script syntax
         run: |
           for f in scripts/*.sh; do
@@ -85,7 +112,10 @@ jobs:
           APP_DOMAIN: bargonj.example.com
           POSTGRES_PASSWORD: ci_placeholder_only_not_used
           REDIS_PASSWORD: ci_placeholder_only_not_used
-        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+        run: |
+          cp backend/.env.production.example backend/.env.production
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          BARGONJ_HTTP_PORT=18080 docker compose -p bargonj-ci -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-vps.yml config -q
       - name: Build Frontend image
         run: docker build -f Dockerfile.frontend -t bargonj-frontend:${{ github.sha }} .
       - name: Build Backend migrator image
@@ -93,10 +123,36 @@ jobs:
       - name: Build Backend runtime image
         run: docker build -f backend/Dockerfile --target runtime -t bargonj-api:${{ github.sha }} backend
 
+      - name: Live PostgreSQL, Redis, Prisma migration and HTTP smoke test
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          APP_DOMAIN: bargonj.example.com
+          BARGONJ_HTTP_PORT: "18080"
+          COMPOSE_PROJECT_NAME: bargonj-ci
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export REDIS_PASSWORD="$(openssl rand -hex 24)"
+          sed -e "s/REPLACE_WITH_RANDOM_JWT_SECRET/$(openssl rand -hex 48)/" \
+              -e "s/REPLACE_WITH_RANDOM_AUTH_ENCRYPTION_KEY/$(openssl rand -hex 48)/" \
+              -e "s/REPLACE_WITH_RANDOM_STORAGE_SIGNING_SECRET/$(openssl rand -hex 48)/" \
+              backend/.env.production.example > backend/.env.production
+          compose=(docker compose -p bargonj-ci -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-vps.yml)
+          trap '"${compose[@]}" down -v --remove-orphans' EXIT
+          "${compose[@]}" up -d --wait postgres redis
+          "${compose[@]}" --profile ops run --rm --no-build migrator npm run prisma:migrate:deploy
+          if ! "${compose[@]}" up -d --wait --no-build api frontend nginx; then
+            "${compose[@]}" logs --tail=80 api frontend nginx
+            exit 1
+          fi
+          curl --fail --show-error --silent --max-time 10 http://127.0.0.1:18080/api/v1/health/ready
+          curl --fail --show-error --silent --max-time 10 http://127.0.0.1:18080/ > /tmp/bargonj-index.html
+          grep -q '<html' /tmp/bargonj-index.html
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/docs)" = 403
+
   deploy-staging:
     name: Deploy to Staging VPS
     needs: verify-infra
-    if: github.ref == 'refs/heads/staging'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'staging' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
     environment: staging
     steps:
@@ -105,22 +161,24 @@ jobs:
           SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
           SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ secrets.STAGING_DEPLOY_PATH || '/opt/bargonj' }}
         run: |
-          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ] || [ -z "$SSH_KNOWN_HOSTS" ]; then
             echo "::error::Staging SSH secrets (STAGING_SSH_HOST, STAGING_SSH_USER, STAGING_SSH_KEY) are not configured."
             exit 1
           fi
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           echo "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o StrictHostKeyChecking=yes -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
             "cd '${DEPLOY_PATH}' && git fetch origin staging && git checkout --detach '${{ github.sha }}' && bash scripts/ops.sh deploy --tag=${{ github.sha }}"
 
   deploy-production:
     name: Deploy to Production VPS (Manual Approval Gate)
     needs: verify-infra
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -130,14 +188,16 @@ jobs:
           SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           SSH_USER: ${{ secrets.PROD_SSH_USER }}
           SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH || '/opt/bargonj' }}
         run: |
-          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ] || [ -z "$SSH_KNOWN_HOSTS" ]; then
             echo "::error::Production SSH secrets (PROD_SSH_HOST, PROD_SSH_USER, PROD_SSH_KEY) are not configured."
             exit 1
           fi
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           echo "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o StrictHostKeyChecking=yes -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
             "cd '${DEPLOY_PATH}' && git fetch origin main && git checkout --detach '${{ github.sha }}' && bash scripts/ops.sh deploy --tag=${{ github.sha }}"

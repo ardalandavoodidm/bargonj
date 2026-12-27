@@ -24,7 +24,7 @@ RUN if [ -f package-lock.json ]; then \
     fi
 
 # Copy required configs, local source tree, and local assets (src/assets/images/**)
-COPY index.html vite.config.ts tsconfig.json ./
+COPY index.html vite.config.ts tsconfig.json firebase-applet-config.json ./
 COPY src ./src
 
 # Note: vite.config.ts copies src/assets/** -> dist/src/assets/** automatically.

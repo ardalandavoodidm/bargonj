@@ -51,8 +51,8 @@ export class HealthController {
   @ApiOperation({ summary: 'Full service readiness and dependency status' })
   async getHealth() {
     const payload = await this.healthService.getStatus();
-    if (payload.status === 'error') {
-      throw new ServiceUnavailableException('سرویس پایگاه داده در دسترس نیست.');
+    if (payload.status !== 'ok') {
+      throw new ServiceUnavailableException('سرویس پایگاه داده یا Redis در دسترس نیست.');
     }
     return payload;
   }

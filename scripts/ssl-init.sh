@@ -27,7 +27,7 @@ NGINX_TEMPLATE_FILE="./deploy/nginx.bootstrap.conf.template" \
   docker compose ${COMPOSE_FILES} up -d --force-recreate nginx
 
 echo "[2/4] Requesting Let's Encrypt certificate via webroot challenge..."
-docker compose ${COMPOSE_FILES} --profile ssl run --rm certbot \
+docker compose ${COMPOSE_FILES} --profile ssl run --rm --entrypoint certbot certbot \
   certonly --webroot -w /var/www/certbot \
   -d "${APP_DOMAIN}" \
   --email "${CERTBOT_EMAIL}" \

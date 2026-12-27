@@ -2,7 +2,7 @@
   "name": "bargonj-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "BARGONJ Enterprise Backend — Modular NestJS, PostgreSQL (Prisma), Redis (BullMQ) REST API v1",
+  "description": "BARGONJ Enterprise Backend \u2014 Modular NestJS, PostgreSQL (Prisma), Redis (BullMQ) REST API v1",
   "license": "UNLICENSED",
   "engines": {
     "node": ">=22.0.0",
@@ -14,7 +14,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --test dist/**/*.spec.js",
+    "test": "tsx --test src/common/*/*.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",

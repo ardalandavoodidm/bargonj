@@ -8,7 +8,7 @@ set -euo pipefail
 COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml"
 
 echo "[1/3] Running Certbot webroot renewal..."
-docker compose ${COMPOSE_FILES} --profile ssl run --rm certbot \
+docker compose ${COMPOSE_FILES} --profile ssl run --rm --entrypoint certbot certbot \
   renew --webroot -w /var/www/certbot --quiet
 
 echo "[2/3] Validating Nginx configuration before reload..."

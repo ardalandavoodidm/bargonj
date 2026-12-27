@@ -71,18 +71,18 @@ npm test
 
 The deployment guide is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), with operations in [docs/RUNBOOK.md](docs/RUNBOOK.md) and [PHASE10_PILOT_RUNBOOK.md](PHASE10_PILOT_RUNBOOK.md).
 
-**Export blockers:** this ZIP does not contain `backend/Dockerfile` or `backend/.env.production.example`, although Compose, CI and deployment instructions reference them. Reconstruct or retrieve the intended versions and validate them *before* attempting installation. Do not copy production secrets into a template.
+**Phase 14:** missing backend Dockerfile and production environment template have been recreated. See [Phase 14 VPS validation](docs/PHASE14_VPS_VALIDATION.md) for shared VPS setup and actual verification requirements. Do not copy production secrets into a template.
 
 On a dedicated staging environment:
 
 1. Validate both lockfiles with `npm ci`, audit dependencies and build both applications.
-2. Restore the missing backend deployment artifacts and configure environment values privately from templates. Use `VITE_APP_ENV=staging` or `production`, `VITE_DATA_SOURCE=api`, `VITE_API_BASE_URL=/api/v1` and `VITE_ALLOW_DEMO_FALLBACK=false` as appropriate.
+2. Validate the restored backend deployment artifacts and configure environment values privately from templates. Use `VITE_APP_ENV=staging` or `production`, `VITE_DATA_SOURCE=api`, `VITE_API_BASE_URL=/api/v1` and `VITE_ALLOW_DEMO_FALLBACK=false` as appropriate.
 3. Validate Compose, initialize PostgreSQL/Redis, execute migrations and build/run containers.
 4. Configure HTTPS, secure bootstrap of the first super admin, email delivery, health checks, monitoring and encrypted backup/restore.
 5. Exercise registration, invitations, login/logout/reset, tenant and role isolation, admin management, learning, games and reward ledger. Run live E2E, load and security testing.
 6. Review readiness gates and pilot results. Enable public rollout and real rewards only after explicit sign-off.
 
-Keep VPS secrets out of Git. Configure CI/CD secrets and deployment approvals before allowing any automated deployment; a push to main or staging triggers the supplied workflow.
+Keep VPS secrets out of Git. Configure CI/CD secrets and deployment approvals before allowing any automated deployment; a push to main or staging triggers verification only; deployment requires explicit dispatch and configured approval.
 
 ## Known validation status
 

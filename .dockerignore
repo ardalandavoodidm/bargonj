@@ -18,7 +18,6 @@ playwright.config.ts
 coverage
 *.log
 *.md
-firebase-applet-config.json
 firebase-blueprint.json
 firestore.rules
 firestore.rules.test.ts

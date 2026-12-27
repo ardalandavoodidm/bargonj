@@ -84,7 +84,6 @@ services:
   # Note: Host cron executes `scripts/ssl-renew.sh` to renew & reload nginx gracefully.
   certbot:
     image: certbot/certbot:v2.11.0
-    container_name: bargonj-certbot
     profiles: ["ssl"]
     restart: unless-stopped
     volumes:

@@ -1,0 +1,13 @@
+# Requires Docker Compose >= 2.24.4 (!override). Always use a distinct project name.
+# Existing host reverse proxy owns 80/443 and TLS. No PostgreSQL/Redis/API ports are published.
+services:
+  nginx:
+    ports: !override
+      - "127.0.0.1:${BARGONJ_HTTP_PORT:?Choose an unused loopback host port}:80"
+    volumes: !override
+      - ./deploy/nginx.shared.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - nginx_logs:/var/log/nginx
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
+  certbot:
+    profiles: ["dedicated-ssl-only"]
