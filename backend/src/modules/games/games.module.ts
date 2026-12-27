@@ -520,7 +520,7 @@ export class GamesService {
           selectedAnswer: answerInput as Prisma.InputJsonValue,
           selectedAnswerSummary: evaluation.selectedAnswerSummary,
           correctAnswerSummary: evaluation.correctAnswerSummary,
-          statementFeedback: (evaluation.statementFeedback ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+          statementFeedback: evaluation.statementFeedback?.map(({ id, text, selected, isActuallyCorrect }) => ({ id, text, selected, isActuallyCorrect })) ?? Prisma.JsonNull,
           answeredAt: now,
         },
       });

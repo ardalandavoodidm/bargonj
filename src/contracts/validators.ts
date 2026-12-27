@@ -86,7 +86,7 @@ export function validateApiSuccessEnvelope<T>(
   }
   if (dataValidator) {
     const dataCheck = dataValidator(payload.data);
-    if (!dataCheck.ok) {
+    if (dataCheck.ok === false) {
       return { ok: false, error: dataCheck.error };
     }
     return {
@@ -152,7 +152,7 @@ export function validateArrayOf<T>(
     const items: T[] = [];
     for (let i = 0; i < value.length; i += 1) {
       const checked = itemValidator(value[i]);
-      if (!checked.ok) {
+      if (checked.ok === false) {
         return { ok: false, error: `خطا در ردیف ${i + 1}: ${checked.error}` };
       }
       items.push(checked.value);

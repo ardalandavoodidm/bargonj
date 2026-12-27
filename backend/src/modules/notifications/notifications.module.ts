@@ -32,7 +32,6 @@ import {
 } from '../../common/decorators/auth.decorators';
 import { buildPaginationMeta, PaginationQueryDto } from '../../common/dto/pagination.dto';
 import {
-  NotificationChannel,
   shouldDeliverNotificationChannel,
   validateInternalWebhookUrl,
 } from '../../common/phase5/learning-social.utils';
@@ -241,7 +240,7 @@ export class NotificationsService {
       },
     });
 
-    for (const channel of ['sms', 'email'] as NotificationChannel[]) {
+    for (const channel of ['sms', 'email'] as const) {
       const decision = shouldDeliverNotificationChannel({
         pref,
         category: input.category,

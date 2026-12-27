@@ -7,7 +7,7 @@ import type { ValidatedEnv } from '../../common/env/env.schema';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
 
-  constructor(private readonly config: ConfigService<ValidatedEnv, true>) {
+  constructor(config: ConfigService<ValidatedEnv, true>) {
     super({
       datasources: {
         db: { url: config.get('DATABASE_URL', { infer: true }) },

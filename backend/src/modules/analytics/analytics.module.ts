@@ -147,6 +147,7 @@ export class AnalyticsService {
       }),
       this.prisma.user.groupBy({
         by: ['department'],
+        orderBy: { department: 'asc' },
         where: userWhere,
         _count: { id: true },
       }),

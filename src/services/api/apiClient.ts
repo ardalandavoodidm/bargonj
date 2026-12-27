@@ -137,7 +137,7 @@ export class BargonjApiClient {
     this.baseUrl = config.baseUrl ?? FRONTEND_ENV.apiBaseUrl;
     this.timeoutMs = config.timeoutMs ?? FRONTEND_ENV.apiTimeoutMs;
     this.getAccessToken = config.getAccessToken;
-    this.fetchImpl = config.fetchImpl ?? ((...args) => fetch(...args));
+    this.fetchImpl = config.fetchImpl ?? fetch.bind(globalThis);
   }
 
   /** Stores Bearer access token strictly in JS memory (never localStorage/sessionStorage). */
@@ -225,7 +225,7 @@ export class BargonjApiClient {
         }
 
         const checked = validateApiSuccessEnvelope<T>(payload, options.validateData);
-        if (!checked.ok) {
+        if (checked.ok === false) {
           throw new ApiClientError({
             code: 'INVALID_RESPONSE',
             message: checked.error,

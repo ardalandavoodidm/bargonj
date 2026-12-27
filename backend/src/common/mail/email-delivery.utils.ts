@@ -85,7 +85,7 @@ export async function dispatchEmailWebhook(
 ): Promise<EmailDeliveryResult> {
   const allowLocal = config.nodeEnv === 'development' || config.nodeEnv === 'test';
   const validation = validateEmailWebhookUrl(config.webhookUrl, allowLocal);
-  if (!validation.ok) {
+  if (validation.ok === false) {
     return {
       delivered: false,
       configured: Boolean(config.webhookUrl && config.webhookUrl.trim()),
