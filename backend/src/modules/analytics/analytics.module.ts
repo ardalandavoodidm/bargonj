@@ -196,10 +196,14 @@ export class AnalyticsService {
         activeDuels,
       },
       kpis,
-      departments: branchBreakdown.map((d) => ({
-        department: d.department,
-        employees: d._count.id,
-      })),
+      departments: branchBreakdown.map((d) => {
+        // Prisma groupBy's generic type is broader than this selected result.
+        // Fail explicitly instead of silently reporting an incorrect employee count.
+        if (typeof d._count !== 'object' || typeof d._count.id !== 'number') {
+          throw new Error('Department aggregation did not return the requested employee count.');
+        }
+        return { department: d.department, employees: d._count.id };
+      }),
     };
   }
 
