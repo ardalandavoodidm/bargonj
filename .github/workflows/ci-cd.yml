@@ -9,13 +9,13 @@ on:
         options: [verify-only, staging, production]
         default: verify-only
 
-permissions:
-  contents: read
-
   pull_request:
     branches: [main, staging]
   push:
     branches: [main, staging]
+
+permissions:
+  contents: read
 
 concurrency:
   group: bargonj-${{ github.ref }}
