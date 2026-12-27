@@ -137,7 +137,7 @@ jobs:
           compose=(docker compose -p bargonj-ci -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-vps.yml)
           trap '"${compose[@]}" down -v --remove-orphans' EXIT
           "${compose[@]}" up -d --wait postgres redis
-          "${compose[@]}" --profile ops run --rm --no-build migrator npm run prisma:migrate:deploy
+          "${compose[@]}" --profile ops run --rm migrator npm run prisma:migrate:deploy
           if ! "${compose[@]}" up -d --wait --no-build api frontend nginx; then
             "${compose[@]}" logs --tail=80 api frontend nginx
             exit 1
