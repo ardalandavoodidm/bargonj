@@ -81,7 +81,18 @@ jobs:
           npm run typecheck
           npm run build
           npm test
-          npm audit --omit=dev --audit-level=high
+
+  security-backend:
+    name: Backend production dependency security gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Audit locked production dependencies
+        working-directory: backend
+        run: npm audit --omit=dev --audit-level=high
 
   verify-infra:
     name: Validate Scripts, Compose & Multi-Stage Docker Images
@@ -138,7 +149,7 @@ jobs:
 
   deploy-staging:
     name: Deploy to Staging VPS
-    needs: verify-infra
+    needs: [verify-infra, security-backend]
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'staging' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
     environment: staging
@@ -164,7 +175,7 @@ jobs:
 
   deploy-production:
     name: Deploy to Production VPS (Manual Approval Gate)
-    needs: verify-infra
+    needs: [verify-infra, security-backend]
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
