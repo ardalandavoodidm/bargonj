@@ -1,0 +1,22 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local configuration and private material
+!.env.*.example
+!.env.*.sample
+!.env.*.template
+.aistudio/
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+backups/
+playwright-report/
+test-results/

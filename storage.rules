@@ -1,0 +1,84 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource != null &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    function isVideo() {
+      return request.resource != null &&
+        request.resource.contentType.matches('video/(mp4|webm)');
+    }
+
+    function maxSizeMb(mb) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= mb * 1024 * 1024;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        firestore.exists(/databases/ai-studio-82f85183-b3aa-440a-8d31-6e21a74c5feb/documents/admins/$(request.auth.uid));
+    }
+
+    function isContentManager() {
+      return isAdmin() || (
+        isSignedIn() &&
+        firestore.exists(/databases/ai-studio-82f85183-b3aa-440a-8d31-6e21a74c5feb/documents/users/$(request.auth.uid)) &&
+        firestore.get(/databases/ai-studio-82f85183-b3aa-440a-8d31-6e21a74c5feb/documents/users/$(request.auth.uid)).data.role == 'content_manager'
+      );
+    }
+
+    // 1. Product images (max 5 MB, images only)
+    match /products/{productId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isContentManager() && isImage() && maxSizeMb(5);
+      allow delete: if isAdmin();
+    }
+
+    // 2. Learning material images (max 5 MB, images only)
+    match /learning-materials/{materialId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isContentManager() && isImage() && maxSizeMb(5);
+      allow delete: if isAdmin();
+    }
+
+    // 3. Educational videos (max 50 MB, mp4/webm only)
+    match /videos/{assetId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isContentManager() && isVideo() && maxSizeMb(50);
+      allow delete: if isAdmin();
+    }
+
+    // 4. User avatars (owner upload only, max 2 MB, images only)
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isImage() && maxSizeMb(2);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // 5. Campaign banners (admin only, max 5 MB, images only)
+    match /campaigns/{campaignId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isImage() && maxSizeMb(5);
+      allow delete: if isAdmin();
+    }
+
+    // 6. Achievement badge assets (admin only, max 2 MB, images only)
+    match /achievements/{badgeId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isImage() && maxSizeMb(2);
+      allow delete: if isAdmin();
+    }
+  }
+}

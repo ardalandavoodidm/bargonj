@@ -1,0 +1,143 @@
+name: BARGONJ CI/CD Pipeline
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main, staging]
+
+concurrency:
+  group: bargonj-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Unit Tests, Audit & Builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install frontend dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            echo "::warning::Missing package-lock.json — commit a lockfile for deterministic CI builds."
+            npm install --no-audit --no-fund
+          fi
+      - name: Frontend typecheck
+        run: npm run lint
+      - name: Run unit & integration contract tests
+        run: bash scripts/ops.sh test
+      - name: Verify zero external CDN font/script references
+        run: |
+          if grep -rnIE 'fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com' index.html src; then
+            echo "External CDN dependency detected!" && exit 1
+          fi
+      - name: Dependency audit (frontend, lockfile-aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --omit=dev --audit-level=high
+          else
+            echo "::warning::Skipped npm audit (no package-lock.json found; run npm install --package-lock-only)."
+          fi
+      - name: Frontend production build & asset verification
+        env:
+          VITE_APP_ENV: production
+          VITE_DATA_SOURCE: api
+          VITE_API_BASE_URL: /api/v1
+          VITE_ALLOW_DEMO_FALLBACK: "false"
+        run: |
+          npm run build
+          test -f dist/index.html
+          test -d dist/src/assets/images
+      - name: Backend Prisma validation, typecheck & build
+        working-directory: backend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            echo "::warning::Missing backend/package-lock.json — commit a lockfile for deterministic CI builds."
+            npm install --no-audit --no-fund
+          fi
+          test -f prisma/migrations/migration_lock.toml
+          test -f .env.production.example
+          npx prisma validate
+          npx prisma generate
+          npm run typecheck
+          npm run build
+
+  verify-infra:
+    name: Validate Scripts, Compose & Multi-Stage Docker Images
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash script syntax
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
+      - name: Validate Docker Compose production config
+        env:
+          APP_DOMAIN: bargonj.example.com
+          POSTGRES_PASSWORD: ci_placeholder_only_not_used
+          REDIS_PASSWORD: ci_placeholder_only_not_used
+        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+      - name: Build Frontend image
+        run: docker build -f Dockerfile.frontend -t bargonj-frontend:${{ github.sha }} .
+      - name: Build Backend migrator image
+        run: docker build -f backend/Dockerfile --target migrator -t bargonj-migrator:${{ github.sha }} backend
+      - name: Build Backend runtime image
+        run: docker build -f backend/Dockerfile --target runtime -t bargonj-api:${{ github.sha }} backend
+
+  deploy-staging:
+    name: Deploy to Staging VPS
+    needs: verify-infra
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Verify SSH secrets & deploy via OpenSSH
+        env:
+          SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+          SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.STAGING_DEPLOY_PATH || '/opt/bargonj' }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "::error::Staging SSH secrets (STAGING_SSH_HOST, STAGING_SSH_USER, STAGING_SSH_KEY) are not configured."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
+            "cd '${DEPLOY_PATH}' && git fetch origin staging && git checkout --detach '${{ github.sha }}' && bash scripts/ops.sh deploy --tag=${{ github.sha }}"
+
+  deploy-production:
+    name: Deploy to Production VPS (Manual Approval Gate)
+    needs: verify-infra
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Verify SSH secrets & deploy approved commit via OpenSSH
+        env:
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.PROD_DEPLOY_PATH || '/opt/bargonj' }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "::error::Production SSH secrets (PROD_SSH_HOST, PROD_SSH_USER, PROD_SSH_KEY) are not configured."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
+            "cd '${DEPLOY_PATH}' && git fetch origin main && git checkout --detach '${{ github.sha }}' && bash scripts/ops.sh deploy --tag=${{ github.sha }}"

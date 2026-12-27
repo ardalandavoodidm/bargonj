@@ -1,0 +1,1600 @@
+// BARGONJ Enterprise PostgreSQL Schema (Phase 1 of 8)
+// Replaces Firebase Firestore with strict relational modeling, UUID primary keys,
+// legacyId mapping for lossless migration, immutable history/ledgers, and composite indexes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  super_admin
+  org_admin
+  content_manager
+  approver
+  training_manager
+  employee
+}
+
+enum EmploymentStatus {
+  pending_review
+  active
+  on_leave
+  suspended
+  inactive
+  terminated
+}
+
+enum RegistrationRequestStatus {
+  pending_review
+  approved
+  rejected
+}
+
+enum ContentStatus {
+  Draft
+  PendingReview
+  NeedsRevision
+  Approved
+  Published
+  Archived
+}
+
+enum StorageDriverType {
+  local_vps
+  s3_compatible
+}
+
+enum MediaVisibility {
+  public_tenant
+  confidential
+}
+
+enum MediaKind {
+  image
+  video
+  document
+  spreadsheet
+}
+
+enum ImportExportType {
+  import
+  export
+}
+
+enum ImportExportFormat {
+  csv
+  xlsx
+}
+
+enum ImportExportStatus {
+  pending
+  completed
+  completed_with_errors
+  failed
+}
+
+enum QuestionType {
+  multiple_choice
+  true_false
+  select_all
+  matching
+  fill_blank
+  image_choice
+  scenario
+  ordering
+}
+
+enum QuestionDifficulty {
+  easy
+  medium
+  hard
+}
+
+enum GameSessionStatus {
+  IN_PROGRESS
+  COMPLETED
+  EXPIRED
+  ABANDONED
+}
+
+enum CoinTxType {
+  GAME_REWARD
+  STREAK_BONUS
+  MISSION_REWARD
+  COMPETITION_PRIZE
+  REWARD_REDEMPTION
+  REDEMPTION_REFUND
+  ADMIN_ADJUSTMENT
+}
+
+enum RedemptionStatus {
+  PENDING_FULFILLMENT
+  APPROVED
+  REJECTED
+  FULFILLED
+  CANCELLED
+}
+
+enum CompetitionStatus {
+  draft
+  upcoming
+  active
+  completed
+  archived
+}
+
+enum DuelStatus {
+  pending
+  active
+  completed
+  declined
+  expired
+}
+
+enum NotificationCategory {
+  streak
+  competition
+  reward
+  system
+  learning
+  quiz
+  duel
+  deadline
+  badge
+}
+
+enum MigrationMode {
+  dry_run
+  live
+}
+
+enum MigrationStatus {
+  running
+  completed
+  failed
+}
+
+// ---------------------------------------------------------------------------
+// Identity, RBAC & Isolated PII
+// ---------------------------------------------------------------------------
+
+model Company {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(40)
+  slug      String?  @unique @db.VarChar(80)
+  nameFa    String   @db.VarChar(160)
+  nameEn    String?  @db.VarChar(160)
+  domain    String?  @db.VarChar(160)
+  logoUrl   String?  @db.VarChar(512)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  brands            Brand[]
+  regions           Region[]
+  branches          Branch[]
+  departments       Department[]
+  orgUnits          OrgUnit[]
+  jobPositions      JobPosition[]
+  users             User[]
+  categories        ProductCategory[]
+  products          Product[]
+  questions         Question[]
+  materials         LearningMaterial[]
+  learningPaths     LearningPath[]
+  contentVersions   ContentVersion[]
+  mediaAssets       MediaAsset[]
+  systemSettings    SystemSetting[]
+  activityLogs      ActivityLog[]
+  transferHistories EmployeeTransferHistory[] @relation("TransferCurrentCompany")
+  importExportJobs  ImportExportJob[]
+  gameSessions      GameSession[]
+  rewardItems       RewardCatalogItem[]
+
+  @@index([isActive, code])
+}
+
+model Brand {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  code        String   @db.VarChar(40)
+  nameFa      String   @db.VarChar(160)
+  nameEn      String?  @db.VarChar(160)
+  description String?
+  logoUrl     String?  @db.VarChar(512)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model Region {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  code      String   @db.VarChar(40)
+  nameFa    String   @db.VarChar(160)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branches Branch[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model Branch {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  regionId  String?  @db.Uuid
+  code      String   @unique @db.VarChar(40)
+  nameFa    String   @db.VarChar(160)
+  city      String?  @db.VarChar(80)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  region  Region?   @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  units   OrgUnit[]
+  users   User[]
+
+  @@index([companyId, isActive])
+  @@index([regionId])
+}
+
+model Department {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  parentId  String?  @db.Uuid
+  code      String   @db.VarChar(60)
+  nameFa    String   @db.VarChar(160)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent    Department?   @relation("DepartmentHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Department[]  @relation("DepartmentHierarchy")
+  units     OrgUnit[]
+  positions JobPosition[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model OrgUnit {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String?  @db.Uuid
+  branchId       String   @db.Uuid
+  departmentId   String?  @db.Uuid
+  code           String   @unique @db.VarChar(40)
+  nameFa         String   @db.VarChar(160)
+  departmentCode String   @db.VarChar(60)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company    Company?    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch     Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  users      User[]
+
+  @@index([branchId, departmentCode])
+  @@index([companyId, isActive])
+}
+
+model JobPosition {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  departmentId String?  @db.Uuid
+  code         String   @db.VarChar(40)
+  titleFa      String   @db.VarChar(160)
+  levelRank    Int      @default(1)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  users      User[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model EmployeeTransferHistory {
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String?  @db.Uuid
+  userId           String   @db.Uuid
+  fromCompanyId    String?  @db.Uuid
+  toCompanyId      String?  @db.Uuid
+  fromBranchId     String?  @db.Uuid
+  toBranchId       String?  @db.Uuid
+  fromUnitId       String?  @db.Uuid
+  toUnitId         String?  @db.Uuid
+  fromDepartment   String?  @db.VarChar(120)
+  toDepartment     String?  @db.VarChar(120)
+  fromPositionId   String?  @db.Uuid
+  toPositionId     String?  @db.Uuid
+  fromManagerId    String?  @db.Uuid
+  toManagerId      String?  @db.Uuid
+  reason           String?  @db.VarChar(400)
+  effectiveDate    DateTime @default(now())
+  recordedByUserId String   @db.Uuid
+  createdAt        DateTime @default(now())
+
+  company Company? @relation("TransferCurrentCompany", fields: [companyId], references: [id], onDelete: SetNull)
+  user    User     @relation("UserTransfers", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, effectiveDate])
+  @@index([companyId, createdAt])
+}
+
+model User {
+  id                  String           @id @default(uuid()) @db.Uuid
+  legacyId            String?          @unique @db.VarChar(128)
+  employeeCode        String?          @unique @db.VarChar(64)
+  displayName         String           @db.VarChar(160)
+  companyId           String?          @db.Uuid
+  branchId            String?          @db.Uuid
+  unitId              String?          @db.Uuid
+  positionId          String?          @db.Uuid
+  managerUserId       String?          @db.Uuid
+  department          String           @default("general") @db.VarChar(120)
+  jobTitle            String?          @db.VarChar(160)
+  role                UserRole         @default(employee)
+  employmentStatus    EmploymentStatus @default(active)
+  avatarUrl           String?          @db.VarChar(512)
+  isActive            Boolean          @default(true)
+  mustChangePassword    Boolean          @default(false)
+  onboardingCompletedAt DateTime?
+  deactivatedAt         DateTime?
+  deactivatedByUserId   String?          @db.Uuid
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  company                 Company?                  @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  branch                  Branch?                   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  unit                    OrgUnit?                  @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  position                JobPosition?              @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  manager                 User?                     @relation("UserManager", fields: [managerUserId], references: [id], onDelete: SetNull)
+  directReports           User[]                    @relation("UserManager")
+  transferHistories       EmployeeTransferHistory[] @relation("UserTransfers")
+  privateInfo             UserPrivateInfo?
+  adminRegistry           AdminRegistry?
+  sessions                UserSession[]
+  passwordResetTokens     PasswordResetToken[]
+  ssoIdentities           SsoIdentity[]
+  learningProgress        UserLearningProgress?
+  reviewSchedules         QuestionReviewSchedule[]
+  gameSessions            GameSession[]
+  coinTransactions        CoinTransaction[]
+  xpEvents                XpEventLedger[]
+  achievements            UserAchievement[]
+  missionClaims           UserMissionClaim[]
+  rewardRedemptions       RewardRedemption[]
+  streakDates             UserStreakDate[]
+  competitionParticipants CompetitionParticipant[]
+  duelsAsChallenger       Duel[]                    @relation("DuelChallenger")
+  duelsAsOpponent         Duel[]                    @relation("DuelOpponent")
+  teamMemberships         TeamMember[]
+  leagueMemberships       LeagueMember[]
+  notifications           Notification[]
+  feedbackReports         FeedbackReport[]
+  pilotParticipants       PilotParticipant[]
+  activityLogs            ActivityLog[]
+  mediaAssets             MediaAsset[]
+  productKnowledge        UserProductKnowledge[]
+  pathEnrollments         UserLearningPathEnrollment[]
+  notificationPreference  UserNotificationPreference?
+
+  @@index([role, isActive, employmentStatus])
+  @@index([companyId, branchId, unitId, department])
+  @@index([managerUserId])
+  @@index([department, isActive])
+}
+
+model UserPrivateInfo {
+  userId                String    @id @db.Uuid
+  email                 String?   @unique @db.VarChar(254)
+  phone                 String?   @db.VarChar(32)
+  passwordHash          String?   @db.VarChar(255)
+  passwordUpdatedAt     DateTime?
+  failedLoginAttempts   Int       @default(0)
+  lockedUntil           DateTime?
+  totpSecretEncrypted   String?   @db.VarChar(512)
+  totpEnabled           Boolean   @default(false)
+  totpRecoveryCodesHash String[]  @default([])
+  lastLoginAt           DateTime?
+  lastLoginIp           String?   @db.VarChar(64)
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  familyId         String    @db.Uuid
+  refreshTokenHash String    @unique @db.VarChar(64)
+  userAgent        String?   @db.VarChar(300)
+  ipAddress        String?   @db.VarChar(64)
+  expiresAt        DateTime
+  lastRotatedAt    DateTime  @default(now())
+  revokedAt        DateTime?
+  revokeReason     String?   @db.VarChar(120)
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([familyId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model EmployeeInvite {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @db.VarChar(254)
+  employeeCode    String    @db.VarChar(64)
+  displayName     String    @db.VarChar(160)
+  role            UserRole  @default(employee)
+  companyId       String?   @db.Uuid
+  branchId        String?   @db.Uuid
+  unitId          String?   @db.Uuid
+  department      String    @default("general") @db.VarChar(120)
+  tokenHash       String    @unique @db.VarChar(64)
+  invitedByUserId String    @db.Uuid
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([email, acceptedAt])
+  @@index([employeeCode])
+}
+
+model RegistrationRequest {
+  id               String                    @id @default(uuid()) @db.Uuid
+  companyId        String?                   @db.Uuid
+  email            String                    @db.VarChar(254)
+  employeeCode     String                    @db.VarChar(64)
+  displayName      String                    @db.VarChar(160)
+  phone            String?                   @db.VarChar(32)
+  department       String                    @default("general") @db.VarChar(120)
+  jobTitle         String?                   @db.VarChar(160)
+  branchId         String?                   @db.Uuid
+  unitId           String?                   @db.Uuid
+  status           RegistrationRequestStatus @default(pending_review)
+  rejectionReason  String?                   @db.VarChar(500)
+  reviewedByUserId String?                   @db.Uuid
+  reviewedAt       DateTime?
+  inviteId         String?                   @db.Uuid
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([companyId, status])
+  @@index([email])
+  @@index([employeeCode])
+}
+
+model SsoIdentity {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  provider   String   @db.VarChar(60)
+  subjectId  String   @db.VarChar(255)
+  email      String?  @db.VarChar(254)
+  linkedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subjectId])
+  @@index([userId])
+}
+
+model AdminRegistry {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @unique @db.Uuid
+  grantedByUserId String?   @db.Uuid
+  grantedAt       DateTime  @default(now())
+  revokedAt       DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([revokedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Catalog, Content Governance & Immutable Version History
+// ---------------------------------------------------------------------------
+
+model ProductCategory {
+  id              String   @id @default(uuid()) @db.Uuid
+  legacyId        String?  @unique @db.VarChar(128)
+  companyId       String?  @db.Uuid
+  slug            String   @db.VarChar(120)
+  nameFa          String   @db.VarChar(160)
+  nameEn          String?  @db.VarChar(160)
+  description     String?
+  imageUrl        String?  @db.VarChar(512)
+  sortOrder       Int      @default(0)
+  isActive        Boolean  @default(true)
+  versionNumber   Int      @default(1)
+  updatedByUserId String?  @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company  Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([companyId, slug])
+  @@index([companyId, isActive, sortOrder])
+}
+
+model Product {
+  id                String        @id @default(uuid()) @db.Uuid
+  legacyId          String?       @unique @db.VarChar(128)
+  companyId         String?       @db.Uuid
+  brandId           String?       @db.Uuid
+  slug              String        @db.VarChar(200)
+  categoryId        String        @db.Uuid
+  nameFa            String        @db.VarChar(200)
+  nameEn            String?       @db.VarChar(200)
+  brand             String        @db.VarChar(100)
+  sku               String?       @unique @db.VarChar(80)
+  shortDescription  String?       @db.VarChar(400)
+  summary           String
+  features          Json?
+  ingredients       Json?
+  keyFacts          Json?
+  nutritionInfo     Json?
+  sellingPoints     Json?
+  storageConditions String?       @db.VarChar(400)
+  servingSize       String?       @db.VarChar(120)
+  shelfLife         String?       @db.VarChar(120)
+  isNew             Boolean       @default(false)
+  imageUrl          String?       @db.VarChar(512)
+  thumbnailUrl      String?       @db.VarChar(512)
+  mediaAssetId      String?       @db.Uuid
+  tags              String[]      @default([])
+  contentSource     String?       @db.VarChar(400)
+  sourceVerified    Boolean       @default(false)
+  contentStatus     ContentStatus @default(Draft)
+  reviewComment     String?
+  needsResubmission Boolean       @default(false)
+  isArchived        Boolean       @default(false)
+  versionNumber     Int           @default(1)
+  createdByUserId   String?       @db.Uuid
+  updatedByUserId   String?       @db.Uuid
+  approvedByUserId  String?       @db.Uuid
+  approvedAt        DateTime?
+  publishedAt       DateTime?
+  archivedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  company    Company?           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandRef   Brand?             @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  category   ProductCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  mediaAsset MediaAsset?        @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  questions  Question[]
+  materials  LearningMaterial[]
+  versions   ContentVersion[]   @relation("ProductVersions")
+
+  @@unique([companyId, slug])
+  @@index([companyId, contentStatus, isArchived, updatedAt])
+  @@index([categoryId, contentStatus])
+  @@index([brandId])
+  @@index([brand])
+}
+
+model Question {
+  id                   String             @id @default(uuid()) @db.Uuid
+  legacyId             String?            @unique @db.VarChar(128)
+  companyId            String?            @db.Uuid
+  productId            String             @db.Uuid
+  questionType         QuestionType
+  difficulty           QuestionDifficulty @default(medium)
+  prompt               String
+  explanation          String?
+  educationalObjective String?            @db.VarChar(400)
+  contentSource        String?            @db.VarChar(400)
+  sourceVerified       Boolean            @default(false)
+  payload              Json
+  points               Int                @default(10)
+  contentStatus        ContentStatus      @default(Draft)
+  reviewComment        String?
+  needsResubmission    Boolean            @default(false)
+  isArchived           Boolean            @default(false)
+  versionNumber        Int                @default(1)
+  createdByUserId      String?            @db.Uuid
+  updatedByUserId      String?            @db.Uuid
+  approvedByUserId     String?            @db.Uuid
+  approvedAt           DateTime?
+  publishedAt          DateTime?
+  archivedAt           DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  company         Company?                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product         Product                  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  reviewSchedules QuestionReviewSchedule[]
+  sessionItems    GameSessionQuestion[]
+  answers         GameAnswer[]
+  versions        ContentVersion[]         @relation("QuestionVersions")
+
+  @@index([companyId, contentStatus, isArchived, updatedAt])
+  @@index([productId, contentStatus, isArchived])
+  @@index([contentStatus, difficulty])
+}
+
+model LearningMaterial {
+  id                 String        @id @default(uuid()) @db.Uuid
+  legacyId           String?       @unique @db.VarChar(128)
+  companyId          String?       @db.Uuid
+  productId          String?       @db.Uuid
+  title              String        @db.VarChar(200)
+  materialType       String        @db.VarChar(40)
+  summary            String?
+  body               String?
+  learningObjectives Json?
+  mediaUrl           String?       @db.VarChar(512)
+  mediaAssetId       String?       @db.Uuid
+  estimatedMins      Int           @default(3)
+  contentSource      String?       @db.VarChar(400)
+  sourceVerified     Boolean       @default(false)
+  contentStatus      ContentStatus @default(Draft)
+  reviewComment      String?
+  needsResubmission  Boolean       @default(false)
+  isArchived         Boolean       @default(false)
+  versionNumber      Int           @default(1)
+  createdByUserId    String?       @db.Uuid
+  updatedByUserId    String?       @db.Uuid
+  approvedByUserId   String?       @db.Uuid
+  approvedAt         DateTime?
+  publishedAt        DateTime?
+  archivedAt         DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  company    Company?         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product    Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
+  mediaAsset MediaAsset?      @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  versions   ContentVersion[] @relation("MaterialVersions")
+
+  @@index([companyId, contentStatus, isArchived])
+  @@index([productId])
+}
+
+model LearningPath {
+  id               String        @id @default(uuid()) @db.Uuid
+  legacyId         String?       @unique @db.VarChar(128)
+  companyId        String?       @db.Uuid
+  title            String        @db.VarChar(200)
+  description      String?
+  department       String?       @db.VarChar(120)
+  nodeIds          Json
+  contentSource    String?       @db.VarChar(400)
+  sourceVerified   Boolean       @default(false)
+  status           ContentStatus @default(Draft)
+  reviewComment    String?
+  versionNumber    Int           @default(1)
+  createdByUserId  String?       @db.Uuid
+  updatedByUserId  String?       @db.Uuid
+  approvedByUserId String?       @db.Uuid
+  approvedAt       DateTime?
+  publishedAt      DateTime?
+  archivedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  company     Company?                     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  versions    ContentVersion[]             @relation("PathVersions")
+  assignments LearningPathAssignment[]
+  enrollments UserLearningPathEnrollment[]
+
+  @@index([companyId, status, department])
+}
+
+model UserProductKnowledge {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  productId         String    @db.Uuid
+  studied           Boolean   @default(false)
+  studiedAt         DateTime?
+  viewCount         Int       @default(0)
+  questionsAnswered Int       @default(0)
+  correctAnswers    Int       @default(0)
+  attempts          Int       @default(0)
+  accuracyPercent   Int       @default(0)
+  masteryLevel      String    @default("not_started") @db.VarChar(24)
+  lastActivityAt    DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId, masteryLevel])
+  @@index([productId, masteryLevel])
+}
+
+model LearningPathAssignment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  pathId             String    @db.Uuid
+  companyId          String?   @db.Uuid
+  branchId           String?   @db.Uuid
+  unitId             String?   @db.Uuid
+  department         String?   @db.VarChar(120)
+  positionId         String?   @db.Uuid
+  prerequisitePathId String?   @db.Uuid
+  isMandatory        Boolean   @default(false)
+  passScorePercent   Int       @default(80)
+  maxAttempts        Int       @default(3)
+  dueAt              DateTime?
+  issueCertificate   Boolean   @default(false)
+  createdByUserId    String    @db.Uuid
+  createdAt          DateTime  @default(now())
+
+  path LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, branchId, unitId, department, positionId])
+  @@index([pathId, isMandatory, dueAt])
+}
+
+model UserLearningPathEnrollment {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  pathId           String    @db.Uuid
+  status           String    @default("assigned") @db.VarChar(24)
+  progressPercent  Int       @default(0)
+  bestScorePercent Int       @default(0)
+  attemptsUsed     Int       @default(0)
+  certificateCode  String?   @unique @db.VarChar(80)
+  completedAt      DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  path LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, pathId])
+  @@index([userId, status])
+  @@index([pathId, status])
+}
+
+model ContentVersion {
+  id                  String   @id @default(uuid()) @db.Uuid
+  companyId           String?  @db.Uuid
+  entityType          String   @db.VarChar(40)
+  entityId            String   @db.Uuid
+  productId           String?  @db.Uuid
+  questionId          String?  @db.Uuid
+  materialId          String?  @db.Uuid
+  learningPathId      String?  @db.Uuid
+  versionNumber       Int
+  action              String   @db.VarChar(60)
+  statusBefore        String?  @db.VarChar(40)
+  statusAfter         String?  @db.VarChar(40)
+  restoredFromVersion Int?
+  contentSource       String?  @db.VarChar(400)
+  sourceVerified      Boolean?
+  changeNote          String?
+  snapshot            Json
+  authorUserId        String?  @db.Uuid
+  createdAt           DateTime @default(now())
+
+  company      Company?          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product      Product?          @relation("ProductVersions", fields: [productId], references: [id], onDelete: Cascade)
+  question     Question?         @relation("QuestionVersions", fields: [questionId], references: [id], onDelete: Cascade)
+  material     LearningMaterial? @relation("MaterialVersions", fields: [materialId], references: [id], onDelete: Cascade)
+  learningPath LearningPath?     @relation("PathVersions", fields: [learningPathId], references: [id], onDelete: Cascade)
+
+  @@unique([entityType, entityId, versionNumber])
+  @@index([companyId, entityType, entityId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Learning Engine, Spaced Repetition & Sessions
+// ---------------------------------------------------------------------------
+
+model UserLearningProgress {
+  userId            String    @id @db.Uuid
+  totalXp           Int       @default(0)
+  level             Int       @default(1)
+  coinBalance       Int       @default(0)
+  currentStreak     Int       @default(0)
+  longestStreak     Int       @default(0)
+  bestAnswerStreak  Int       @default(0)
+  questionsAnswered Int       @default(0)
+  correctAnswers    Int       @default(0)
+  lastActiveDate    String?   @db.VarChar(10)
+  lastSessionAt     DateTime?
+  updatedAt         DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([totalXp, currentStreak])
+}
+
+model UserStreakDate {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  isoDate   String   @db.VarChar(10)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, isoDate])
+  @@index([userId, isoDate])
+}
+
+model QuestionReviewSchedule {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  questionId     String   @db.Uuid
+  easeFactor     Float    @default(2.5)
+  intervalDays   Int      @default(1)
+  repetitions    Int      @default(0)
+  masteryScore   Int      @default(0)
+  lastAnsweredAt DateTime @default(now())
+  nextReviewAt   DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId])
+  @@index([userId, nextReviewAt])
+}
+
+model ScoringRuleVersion {
+  id                 String   @id @default(uuid()) @db.Uuid
+  versionNumber      Int      @unique
+  label              String   @db.VarChar(120)
+  rules              Json
+  realRewardsEnabled Boolean  @default(false)
+  isActive           Boolean  @default(false)
+  createdByUserId    String?  @db.Uuid
+  createdAt          DateTime @default(now())
+
+  gameSessions GameSession[]
+  coinTxs      CoinTransaction[]
+  xpEvents     XpEventLedger[]
+
+  @@index([isActive, versionNumber])
+}
+
+model GameSession {
+  id                      String            @id @default(uuid()) @db.Uuid
+  legacyId                String?           @unique @db.VarChar(128)
+  companyId               String?           @db.Uuid
+  userId                  String            @db.Uuid
+  scoringRuleVersionId    String?           @db.Uuid
+  idempotencyKey          String?           @unique @db.VarChar(160)
+  dailyChallengeKey       String?           @db.VarChar(40)
+  mode                    String            @db.VarChar(40)
+  status                  GameSessionStatus @default(IN_PROGRESS)
+  configSnapshot          Json?
+  timeLimitPerQuestionSec Int?
+  totalQuestions          Int               @default(0)
+  correctAnswers          Int               @default(0)
+  accuracyPercent         Int               @default(0)
+  durationSeconds         Int               @default(0)
+  basePointsTotal         Int               @default(0)
+  speedBonusTotal         Int               @default(0)
+  totalPoints             Int               @default(0)
+  xpAwarded               Int               @default(0)
+  coinsAwarded            Int               @default(0)
+  resultSnapshot          Json?
+  startedAt               DateTime          @default(now())
+  lastActivityAt          DateTime          @default(now())
+  expiresAt               DateTime?
+  completedAt             DateTime?
+  rewardGrantedAt         DateTime?
+
+  company            Company?              @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user               User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scoringRuleVersion ScoringRuleVersion?   @relation(fields: [scoringRuleVersionId], references: [id], onDelete: SetNull)
+  items              GameSessionQuestion[]
+  answers            GameAnswer[]
+
+  @@unique([userId, dailyChallengeKey])
+  @@index([userId, status, startedAt])
+  @@index([companyId, status, startedAt])
+  @@index([expiresAt, status])
+}
+
+model GameSessionQuestion {
+  id               String    @id @default(uuid()) @db.Uuid
+  sessionId        String    @db.Uuid
+  questionId       String    @db.Uuid
+  questionVersion  Int       @default(1)
+  orderIndex       Int
+  questionSnapshot Json
+  servedAt         DateTime?
+  deadlineAt       DateTime?
+  createdAt        DateTime  @default(now())
+
+  session  GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([sessionId, questionId])
+  @@unique([sessionId, orderIndex])
+  @@index([sessionId, orderIndex])
+}
+
+model GameAnswer {
+  id                    String   @id @default(uuid()) @db.Uuid
+  sessionId             String   @db.Uuid
+  questionId            String   @db.Uuid
+  questionVersion       Int      @default(1)
+  idempotencyKey        String?  @db.VarChar(160)
+  isCorrect             Boolean
+  timedOut              Boolean  @default(false)
+  responseTimeMs        Int      @default(0)
+  basePoints            Int      @default(0)
+  speedBonus            Int      @default(0)
+  earnedPoints          Int      @default(0)
+  selectedAnswer        Json?
+  selectedAnswerSummary String?
+  correctAnswerSummary  String?
+  statementFeedback     Json?
+  answeredAt            DateTime @default(now())
+
+  session  GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([sessionId, questionId])
+  @@index([sessionId])
+  @@index([questionId, isCorrect])
+}
+
+// ---------------------------------------------------------------------------
+// Gamification Ledgers (Append-Only), Badges, Missions & Rewards
+// ---------------------------------------------------------------------------
+
+model CoinTransaction {
+  id            String     @id @default(uuid()) @db.Uuid
+  legacyId      String?    @unique @db.VarChar(128)
+  userId        String     @db.Uuid
+  txType        CoinTxType
+  direction     String     @default("credit") @db.VarChar(12)
+  amount        Int
+  balanceAfter  Int
+  referenceId   String     @unique @db.VarChar(180)
+  ruleVersionId String?    @db.Uuid
+  actorUserId   String?    @db.Uuid
+  description   String     @db.VarChar(280)
+  metadata      Json?
+  createdAt     DateTime   @default(now())
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ruleVersion ScoringRuleVersion? @relation(fields: [ruleVersionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([txType, createdAt])
+}
+
+model XpEventLedger {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyId      String?  @unique @db.VarChar(128)
+  userId        String   @db.Uuid
+  sourceType    String   @db.VarChar(60)
+  amount        Int
+  referenceId   String   @unique @db.VarChar(180)
+  ruleVersionId String?  @db.Uuid
+  description   String?  @db.VarChar(280)
+  createdAt     DateTime @default(now())
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ruleVersion ScoringRuleVersion? @relation(fields: [ruleVersionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+model BadgeDefinition {
+  id          String   @id @default(uuid()) @db.Uuid
+  legacyId    String?  @unique @db.VarChar(128)
+  code        String   @unique @db.VarChar(80)
+  title       String   @db.VarChar(140)
+  description String
+  criteria    Json
+  iconKey     String?  @db.VarChar(80)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  achievements UserAchievement[]
+}
+
+model UserAchievement {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  badgeId    String   @db.Uuid
+  unlockedAt DateTime @default(now())
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge BadgeDefinition @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
+}
+
+model MissionDefinition {
+  id          String   @id @default(uuid()) @db.Uuid
+  legacyId    String?  @unique @db.VarChar(128)
+  code        String   @unique @db.VarChar(80)
+  title       String   @db.VarChar(160)
+  cadence     String   @db.VarChar(24)
+  targetValue Int
+  coinReward  Int      @default(0)
+  xpReward    Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  claims UserMissionClaim[]
+}
+
+model UserMissionClaim {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  missionId String   @db.Uuid
+  periodKey String   @db.VarChar(24)
+  claimedAt DateTime @default(now())
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mission MissionDefinition @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, missionId, periodKey])
+}
+
+model RewardCatalogItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  legacyId       String?  @unique @db.VarChar(128)
+  companyId      String?  @db.Uuid
+  title          String   @db.VarChar(160)
+  description    String
+  coinCost       Int
+  stockRemaining Int?
+  category       String   @db.VarChar(60)
+  imageUrl       String?  @db.VarChar(512)
+  isRealReward   Boolean  @default(false)
+  singleClaim    Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company     Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  redemptions RewardRedemption[]
+
+  @@index([isActive, isRealReward, coinCost])
+}
+
+model RewardRedemption {
+  id                String           @id @default(uuid()) @db.Uuid
+  userId            String           @db.Uuid
+  rewardId          String           @db.Uuid
+  coinCost          Int
+  referenceId       String           @unique @db.VarChar(180)
+  refundReferenceId String?          @unique @db.VarChar(180)
+  status            RedemptionStatus @default(PENDING_FULFILLMENT)
+  approvedByUserId  String?          @db.Uuid
+  approvedAt        DateTime?
+  rejectedByUserId  String?          @db.Uuid
+  rejectedAt        DateTime?
+  rejectionReason   String?          @db.VarChar(400)
+  fulfilledByUserId String?          @db.Uuid
+  fulfilledAt       DateTime?
+  fulfillmentNote   String?          @db.VarChar(400)
+  redeemedAt        DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  user   User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reward RewardCatalogItem @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+
+  @@index([userId, redeemedAt])
+  @@index([status, redeemedAt])
+}
+
+model WalletReconciliationReport {
+  id               String   @id @default(uuid()) @db.Uuid
+  executedByUserId String   @db.Uuid
+  usersScanned     Int      @default(0)
+  discrepanciesCnt Int      @default(0)
+  status           String   @db.VarChar(32)
+  details          Json
+  createdAt        DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Competitions, Duels, Teams, Leagues, Campaigns & Notifications
+// ---------------------------------------------------------------------------
+
+model Competition {
+  id                 String            @id @default(uuid()) @db.Uuid
+  legacyId           String?           @unique @db.VarChar(128)
+  companyId          String?           @db.Uuid
+  title              String            @db.VarChar(200)
+  description        String
+  status             CompetitionStatus @default(draft)
+  startsAt           DateTime
+  endsAt             DateTime
+  prizePool          Int               @default(0)
+  prizeDistributedAt DateTime?
+  rules              Json?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  participants CompetitionParticipant[]
+
+  @@index([companyId, status, startsAt, endsAt])
+  @@index([status, startsAt, endsAt])
+}
+
+model CompetitionParticipant {
+  id               String    @id @default(uuid()) @db.Uuid
+  competitionId    String    @db.Uuid
+  userId           String    @db.Uuid
+  score            Int       @default(0)
+  accuracyPercent  Int       @default(0)
+  totalTimeSeconds Int       @default(0)
+  rank             Int?
+  rewardGrantedAt  DateTime?
+  joinedAt         DateTime  @default(now())
+
+  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, userId])
+  @@index([competitionId, score])
+}
+
+model Duel {
+  id                    String     @id @default(uuid()) @db.Uuid
+  legacyId              String?    @unique @db.VarChar(128)
+  companyId             String?    @db.Uuid
+  challengerUserId      String     @db.Uuid
+  opponentUserId        String     @db.Uuid
+  status                DuelStatus @default(pending)
+  questionIds           Json?
+  timeLimitSeconds      Int        @default(30)
+  rewardCoins           Int        @default(25)
+  rewardXp              Int        @default(40)
+  challengerScore       Int        @default(0)
+  challengerCorrect     Int        @default(0)
+  challengerTimeSeconds Int        @default(0)
+  challengerSubmittedAt DateTime?
+  opponentScore         Int        @default(0)
+  opponentCorrect       Int        @default(0)
+  opponentTimeSeconds   Int        @default(0)
+  opponentSubmittedAt   DateTime?
+  winnerUserId          String?    @db.Uuid
+  declineReason         String?    @db.VarChar(300)
+  expiresAt             DateTime?
+  prizeGrantedAt        DateTime?
+  createdAt             DateTime   @default(now())
+  completedAt           DateTime?
+
+  challenger User @relation("DuelChallenger", fields: [challengerUserId], references: [id], onDelete: Cascade)
+  opponent   User @relation("DuelOpponent", fields: [opponentUserId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status, expiresAt])
+  @@index([challengerUserId, status])
+  @@index([opponentUserId, status])
+}
+
+model Team {
+  id          String   @id @default(uuid()) @db.Uuid
+  legacyId    String?  @unique @db.VarChar(128)
+  companyId   String?  @db.Uuid
+  branchId    String?  @db.Uuid
+  name        String   @unique @db.VarChar(120)
+  department  String?  @db.VarChar(120)
+  totalPoints Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  members TeamMember[]
+
+  @@index([companyId, isActive])
+}
+
+model TeamMember {
+  id       String   @id @default(uuid()) @db.Uuid
+  teamId   String   @db.Uuid
+  userId   String   @db.Uuid
+  role     String   @default("member") @db.VarChar(40)
+  joinedAt DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+}
+
+model LeagueSeason {
+  id              String    @id @default(uuid()) @db.Uuid
+  legacyId        String?   @unique @db.VarChar(128)
+  companyId       String?   @db.Uuid
+  title           String    @db.VarChar(160)
+  tier            String    @db.VarChar(60)
+  startsAt        DateTime
+  endsAt          DateTime
+  promotionCount  Int       @default(3)
+  relegationCount Int       @default(3)
+  isActive        Boolean   @default(true)
+  settledAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  members LeagueMember[]
+
+  @@index([companyId, isActive, endsAt])
+}
+
+model LeagueMember {
+  id              String    @id @default(uuid()) @db.Uuid
+  seasonId        String    @db.Uuid
+  userId          String    @db.Uuid
+  points          Int       @default(0)
+  finalRank       Int?
+  outcome         String?   @db.VarChar(24)
+  rewardGrantedAt DateTime?
+
+  season LeagueSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, userId])
+  @@index([seasonId, points])
+}
+
+model LeaderboardSnapshot {
+  id          String   @id @default(uuid()) @db.Uuid
+  scope       String   @db.VarChar(40)
+  scopeId     String?  @db.VarChar(128)
+  periodKey   String   @db.VarChar(40)
+  rows        Json
+  generatedAt DateTime @default(now())
+
+  @@unique([scope, scopeId, periodKey])
+  @@index([scope, generatedAt])
+}
+
+model Campaign {
+  id                 String    @id @default(uuid()) @db.Uuid
+  legacyId           String?   @unique @db.VarChar(128)
+  companyId          String?   @db.Uuid
+  title              String    @db.VarChar(200)
+  description        String
+  bannerUrl          String?   @db.VarChar(512)
+  bonusRules         Json?
+  startsAt           DateTime
+  endsAt             DateTime
+  isActive           Boolean   @default(true)
+  bonusDistributedAt DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([companyId, isActive, startsAt, endsAt])
+  @@index([isActive, startsAt, endsAt])
+}
+
+model Notification {
+  id          String               @id @default(uuid()) @db.Uuid
+  userId      String               @db.Uuid
+  referenceId String               @unique @db.VarChar(180)
+  title       String               @db.VarChar(160)
+  message     String
+  category    NotificationCategory @default(system)
+  isRead      Boolean              @default(false)
+  createdAt   DateTime             @default(now())
+
+  user         User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveryLogs NotificationDeliveryLog[]
+
+  @@index([userId, isRead, createdAt])
+}
+
+model UserNotificationPreference {
+  userId             String   @id @db.Uuid
+  inAppEnabled       Boolean  @default(true)
+  emailEnabled       Boolean  @default(false)
+  smsEnabled         Boolean  @default(false)
+  quietHoursStart    String?  @db.VarChar(5)
+  quietHoursEnd      String?  @db.VarChar(5)
+  disabledCategories String[] @default([])
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model NotificationDeliveryLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  notificationId String   @db.Uuid
+  channel        String   @db.VarChar(16)
+  status         String   @db.VarChar(24)
+  providerRef    String?  @db.VarChar(160)
+  errorMessage   String?  @db.VarChar(300)
+  createdAt      DateTime @default(now())
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@index([notificationId, channel])
+  @@index([status, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// QA, Pilot Readiness & Rollout Governance
+// ---------------------------------------------------------------------------
+
+model FeedbackReport {
+  id             String   @id @default(uuid()) @db.Uuid
+  legacyId       String?  @unique @db.VarChar(128)
+  reporterUserId String?  @db.Uuid
+  title          String   @db.VarChar(160)
+  description    String
+  severity       String   @db.VarChar(32)
+  moduleKey      String   @db.VarChar(60)
+  status         String   @default("new") @db.VarChar(32)
+  adminResponse  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  reporter User? @relation(fields: [reporterUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, severity, createdAt])
+}
+
+model UatScenario {
+  id           String   @id @default(uuid()) @db.Uuid
+  scenarioCode String   @unique @db.VarChar(60)
+  title        String   @db.VarChar(200)
+  moduleKey    String   @db.VarChar(60)
+  status       String   @default("pending") @db.VarChar(32)
+  notes        String?
+  updatedAt    DateTime @updatedAt
+}
+
+model PilotConfig {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(160)
+  status    String   @default("draft") @db.VarChar(32)
+  settings  Json
+  updatedAt DateTime @updatedAt
+
+  readinessChecks PilotReadinessCheck[]
+  participants    PilotParticipant[]
+}
+
+model PilotReadinessCheck {
+  id        String   @id @default(uuid()) @db.Uuid
+  configId  String   @db.Uuid
+  checkKey  String   @db.VarChar(80)
+  title     String   @db.VarChar(180)
+  passed    Boolean  @default(false)
+  checkedAt DateTime @default(now())
+
+  config PilotConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@unique([configId, checkKey])
+}
+
+model PilotParticipant {
+  id         String   @id @default(uuid()) @db.Uuid
+  configId   String   @db.Uuid
+  userId     String   @db.Uuid
+  cohort     String   @db.VarChar(60)
+  enrolledAt DateTime @default(now())
+
+  config PilotConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([configId, userId])
+}
+
+model PilotAssessmentAttempt {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  phase       String   @db.VarChar(32)
+  score       Float
+  submittedAt DateTime @default(now())
+
+  @@unique([userId, phase])
+}
+
+model PilotSurveyResponse {
+  id          String   @id @default(uuid()) @db.Uuid
+  anonymousId String   @db.VarChar(128)
+  responses   Json
+  submittedAt DateTime @default(now())
+}
+
+model IssueTriageMeta {
+  id       String   @id @default(uuid()) @db.Uuid
+  issueId  String   @unique @db.VarChar(128)
+  priority String   @db.VarChar(24)
+  owner    String?  @db.VarChar(120)
+  notes    String?
+  updatedAt DateTime @updatedAt
+}
+
+model ActualCostEntry {
+  id          String   @id @default(uuid()) @db.Uuid
+  category    String   @db.VarChar(80)
+  amountIrr   BigInt
+  description String   @db.VarChar(240)
+  recordedAt  DateTime @default(now())
+}
+
+model PilotRolloutDecision {
+  id        String   @id @default(uuid()) @db.Uuid
+  decision  String   @db.VarChar(40)
+  rationale String
+  decidedBy String?  @db.Uuid
+  decidedAt DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Independent File Storage & Media Library (Replaces Firebase Storage)
+// ---------------------------------------------------------------------------
+
+model MediaAsset {
+  id              String            @id @default(uuid()) @db.Uuid
+  companyId       String?           @db.Uuid
+  ownerUserId     String?           @db.Uuid
+  storageDriver   StorageDriverType @default(local_vps)
+  storageKey      String            @unique @db.VarChar(240)
+  thumbnailKey    String?           @db.VarChar(240)
+  originalName    String            @db.VarChar(255)
+  mimeType        String            @db.VarChar(120)
+  detectedMime    String            @db.VarChar(120)
+  extension       String            @db.VarChar(20)
+  kind            MediaKind
+  visibility      MediaVisibility   @default(public_tenant)
+  sizeBytes       Int
+  width           Int?
+  height          Int?
+  durationSeconds Int?
+  sha256Checksum  String            @db.VarChar(64)
+  isOptimizedWebp Boolean           @default(false)
+  folder          String            @default("general") @db.VarChar(60)
+  referenceCount  Int               @default(0)
+  lastUsedAt      DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  company    Company?           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  owner      User?              @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  references MediaReference[]
+  products   Product[]
+  materials  LearningMaterial[]
+  transfers  ImportExportJob[]
+
+  @@index([companyId, kind, deletedAt, createdAt])
+  @@index([companyId, referenceCount, deletedAt])
+  @@index([visibility, deletedAt])
+}
+
+model MediaReference {
+  id         String   @id @default(uuid()) @db.Uuid
+  assetId    String   @db.Uuid
+  entityType String   @db.VarChar(40)
+  entityId   String   @db.Uuid
+  fieldName  String   @default("mediaUrl") @db.VarChar(60)
+  createdAt  DateTime @default(now())
+
+  asset MediaAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, entityType, entityId, fieldName])
+  @@index([entityType, entityId])
+}
+
+// ---------------------------------------------------------------------------
+// Bulk Import / Export Jobs (CSV & Excel)
+// ---------------------------------------------------------------------------
+
+model ImportExportJob {
+  id           String             @id @default(uuid()) @db.Uuid
+  companyId    String?            @db.Uuid
+  actorUserId  String             @db.Uuid
+  jobType      ImportExportType
+  format       ImportExportFormat
+  entityType   String             @db.VarChar(40)
+  status       ImportExportStatus @default(pending)
+  totalRows    Int                @default(0)
+  successRows  Int                @default(0)
+  errorRows    Int                @default(0)
+  errorReport  Json?
+  mediaAssetId String?            @db.Uuid
+  createdAt    DateTime           @default(now())
+  completedAt  DateTime?
+
+  company Company?    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  asset   MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, jobType, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Immutable Audit Logs, Tenant Settings & Migration Reports
+// ---------------------------------------------------------------------------
+
+model ActivityLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String?  @db.Uuid
+  actorUserId    String?  @db.Uuid
+  action         String   @db.VarChar(80)
+  entityType     String   @db.VarChar(60)
+  entityId       String   @db.VarChar(128)
+  summary        String
+  beforeSnapshot Json?
+  afterSnapshot  Json?
+  requestId      String?  @db.VarChar(128)
+  createdAt      DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  actor   User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+model SystemSetting {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String?  @db.Uuid
+  scopeKey        String   @unique @db.VarChar(180)
+  key             String   @db.VarChar(120)
+  value           Json
+  description     String?  @db.VarChar(300)
+  updatedByUserId String?  @db.Uuid
+  updatedAt       DateTime @updatedAt
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, key])
+  @@index([companyId, key])
+}
+
+model MigrationReport {
+  id             String          @id @default(uuid()) @db.Uuid
+  sourceSystem   String          @db.VarChar(60)
+  mode           MigrationMode
+  status         MigrationStatus
+  totalRead      Int             @default(0)
+  totalInserted  Int             @default(0)
+  totalUpdated   Int             @default(0)
+  totalSkipped   Int             @default(0)
+  totalFailed    Int             @default(0)
+  checksumSha256 String?         @db.VarChar(64)
+  details        Json?
+  startedAt      DateTime        @default(now())
+  completedAt    DateTime?
+
+  @@index([status, startedAt])
+}

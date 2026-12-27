@@ -1,0 +1,100 @@
+# Production Override — Linux VPS Hardening, Resource Limits, HTTPS & Certbot
+# Launch: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# SSL bootstrap (first time only): bash scripts/ssl-init.sh
+
+services:
+  postgres:
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPU_LIMIT:-1.5}"
+          memory: "${POSTGRES_MEM_LIMIT:-1536M}"
+        reservations:
+          memory: "${POSTGRES_MEM_RESERVATION:-512M}"
+
+  redis:
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${REDIS_CPU_LIMIT:-0.5}"
+          memory: "${REDIS_MEM_LIMIT:-512M}"
+
+  migrator:
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "512M"
+
+  api:
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    deploy:
+      resources:
+        limits:
+          cpus: "${API_CPU_LIMIT:-1.5}"
+          memory: "${API_MEM_LIMIT:-1024M}"
+        reservations:
+          memory: "${API_MEM_RESERVATION:-384M}"
+
+  frontend:
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+      - /var/cache/nginx:size=32m,noexec,nosuid
+      - /var/run:size=8m,noexec,nosuid
+    deploy:
+      resources:
+        limits:
+          cpus: "${FRONTEND_CPU_LIMIT:-0.5}"
+          memory: "${FRONTEND_MEM_LIMIT:-256M}"
+
+  nginx:
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      UPLOAD_MAX_BODY_SIZE: ${UPLOAD_MAX_BODY_SIZE:-160m}
+    volumes:
+      - ${NGINX_TEMPLATE_FILE:-./deploy/nginx.prod.conf.template}:/etc/nginx/templates/default.conf.template:ro
+      - certbot_www:/var/www/certbot:ro
+      - certbot_conf:/etc/letsencrypt:ro
+      - nginx_logs:/var/log/nginx
+    deploy:
+      resources:
+        limits:
+          cpus: "${NGINX_CPU_LIMIT:-0.5}"
+          memory: "${NGINX_MEM_LIMIT:-256M}"
+
+  # Optional Let's Encrypt auto-renewal sidecar (`--profile ssl`)
+  # Note: Host cron executes `scripts/ssl-renew.sh` to renew & reload nginx gracefully.
+  certbot:
+    image: certbot/certbot:v2.11.0
+    container_name: bargonj-certbot
+    profiles: ["ssl"]
+    restart: unless-stopped
+    volumes:
+      - certbot_www:/var/www/certbot
+      - certbot_conf:/etc/letsencrypt
+    entrypoint: >
+      /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+    networks:
+      - bargonj_edge
+
+volumes:
+  certbot_www:
+  certbot_conf:

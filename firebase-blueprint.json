@@ -1,0 +1,314 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "User Public Profile",
+      "description": "Non-PII public profile and role metadata for an organizational user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["employee", "content_manager", "admin"] },
+        "departmentLabel": { "type": "string", "maxLength": 80 },
+        "roleTitle": { "type": "string", "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "isDemoRecord": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private PII",
+      "description": "Owner/admin-only private account fields isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "employeeCode": { "type": "string", "maxLength": 64 },
+        "locationLabel": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "Admin Registry",
+      "description": "Document existence grants elevated administrator access in security rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "ProductCategory": {
+      "title": "Product Category",
+      "description": "SOLICO product category metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "titleFa": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "titleEn": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "accentTone": { "type": "string", "enum": ["crimson", "orange", "success", "neutral"] },
+        "iconName": { "type": "string", "maxLength": 40 },
+        "isDemoContent": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titleFa", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Centralized product catalog record with governance workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nameEn": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 64 },
+        "brandFa": { "type": "string", "maxLength": 100 },
+        "brandEn": { "type": "string", "maxLength": 100 },
+        "skuCode": { "type": "string", "maxLength": 64 },
+        "shortDescription": { "type": "string", "maxLength": 400 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "contentStatus": { "type": "string", "enum": ["Draft", "Pending Review", "Approved", "Published", "Archived"] },
+        "isNew": { "type": "boolean" },
+        "isDemoContent": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "contentStatus", "version", "createdAt", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Educational question bank record supporting 5 question types.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "questionText": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "questionType": { "type": "string", "enum": ["multiple_choice", "true_false", "select_all", "matching", "fill_blank"] },
+        "relatedProductId": { "type": "string", "maxLength": 100 },
+        "relatedCategory": { "type": "string", "maxLength": 64 },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "contentStatus": { "type": "string", "enum": ["Draft", "Pending Review", "Approved", "Published", "Archived"] },
+        "sourceVerified": { "type": "boolean" },
+        "isDemoContent": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "questionText", "questionType", "relatedProductId", "contentStatus", "version", "createdAt", "updatedAt"]
+    },
+    "LearningMaterial": {
+      "title": "Learning Material",
+      "description": "Product learning lesson or reference note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "relatedProductId": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 64 },
+        "contentStatus": { "type": "string", "enum": ["Draft", "Pending Review", "Approved", "Published", "Archived"] },
+        "isDemoContent": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "relatedProductId", "contentStatus", "version", "createdAt", "updatedAt"]
+    },
+    "ContentVersion": {
+      "title": "Content Version History",
+      "description": "Immutable snapshot record preserving published/previous versions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "enum": ["product", "question", "learning"] },
+        "entityId": { "type": "string", "maxLength": 100 },
+        "version": { "type": "integer", "minimum": 1 },
+        "statusAfter": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "version", "statusAfter", "authorUid", "createdAt"]
+    },
+    "CoinTransaction": {
+      "title": "SoliCoin Transaction Ledger",
+      "description": "Append-only idempotent financial ledger written exclusively by trusted server/admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["earned", "spent", "adjustment"] },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "amount": { "type": "integer", "minimum": 1 },
+        "referenceId": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "relatedActivity": { "type": "string", "maxLength": 120 },
+        "isDemoRecord": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "direction", "amount", "referenceId", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "Activity Log",
+      "description": "Append-only audit log for content and administrative events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["employee", "content_manager", "admin"] },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorRole", "entityType", "action", "createdAt"]
+    },
+    "MigrationReport": {
+      "title": "Migration Report",
+      "description": "Structured audit summary produced by an explicit admin demo-to-Firestore import.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "executedByUid": { "type": "string", "maxLength": 128 },
+        "dryRun": { "type": "boolean" },
+        "totalAttempted": { "type": "integer", "minimum": 0 },
+        "totalWritten": { "type": "integer", "minimum": 0 },
+        "totalSkipped": { "type": "integer", "minimum": 0 },
+        "totalErrors": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "executedByUid", "dryRun", "totalAttempted", "totalWritten", "totalSkipped", "totalErrors", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public non-PII user profile & role doc. Roles editable only by admins."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII isolated to owner and admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Admin lookup collection for DB-backed RBAC."
+    },
+    "/productCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ProductCategory" },
+      "description": "SOLICO product categories."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Products with Draft/Pending/Approved/Published/Archived access enforcement."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Question bank; employees can query only Published items."
+    },
+    "/learningMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/LearningMaterial" },
+      "description": "Educational materials; Published only for employees."
+    },
+    "/learningPaths/{pathId}": {
+      "schema": { "type": "object" },
+      "description": "Structured learning paths; Published only for employees."
+    },
+    "/contentVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/ContentVersion" },
+      "description": "Immutable content version snapshots readable/appendable by content managers and admins."
+    },
+    "/learningProgress/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Owner/admin-only product study history and learning profile."
+    },
+    "/reviewSchedules/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Owner/admin-only spaced repetition review queue."
+    },
+    "/gameSessions/{sessionId}": {
+      "schema": { "type": "object" },
+      "description": "In-progress or recorded game sessions (server/admin verified for rewards)."
+    },
+    "/gameResults/{resultId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable verified game results."
+    },
+    "/solicoins/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Read-only user wallet balance summary; written only by trusted backend/admin."
+    },
+    "/coinTransactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/CoinTransaction" },
+      "description": "Append-only SoliCoin ledger; owner can read own, admin/server can write."
+    },
+    "/userLevels/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Read-only XP and level summary; written only by trusted backend/admin."
+    },
+    "/achievements/{achievementId}": {
+      "schema": { "type": "object" },
+      "description": "Badge/achievement definitions."
+    },
+    "/userAchievements/{docId}": {
+      "schema": { "type": "object" },
+      "description": "Unlocked badges per user; written only by trusted backend/admin."
+    },
+    "/missions/{missionId}": {
+      "schema": { "type": "object" },
+      "description": "Daily/weekly mission definitions."
+    },
+    "/userMissions/{docId}": {
+      "schema": { "type": "object" },
+      "description": "User mission progress."
+    },
+    "/competitions/{competitionId}": {
+      "schema": { "type": "object" },
+      "description": "Individual & team competitions."
+    },
+    "/duels/{duelId}": {
+      "schema": { "type": "object" },
+      "description": "1-on-1 duels accessible to participants and admins."
+    },
+    "/teams/{teamId}": {
+      "schema": { "type": "object" },
+      "description": "Team rosters for team competitions."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "type": "object" },
+      "description": "Organizational learning campaigns."
+    },
+    "/leaderboards/{snapshotId}": {
+      "schema": { "type": "object" },
+      "description": "Published leaderboard snapshots; written only by trusted backend/admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "type": "object" },
+      "description": "Per-user notifications; owner can read and mark read."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only audit trail."
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "type": "object" },
+      "description": "System, gamification, and ranking settings."
+    },
+    "/migrationReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MigrationReport" },
+      "description": "Admin-only demo data migration audit reports."
+    },
+    "/test/connection": {
+      "schema": { "type": "object" },
+      "description": "Read-only startup connection probe document."
+    }
+  }
+}

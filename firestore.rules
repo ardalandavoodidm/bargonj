@@ -1,0 +1,603 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------- Helper Functions ----------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[A-Za-z0-9_.:-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isContentManager() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'content_manager'
+      );
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time + duration.value(5, 'm');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidContentStatus(val) {
+      return val in ['Draft', 'Pending Review', 'Approved', 'Published', 'Archived'];
+    }
+
+    function isContentManagerEditableStatus(val) {
+      return val in ['Draft', 'Pending Review'];
+    }
+
+    function isValidRole(val) {
+      return val in ['employee', 'content_manager', 'admin'];
+    }
+
+    function isValidQuestionType(val) {
+      return val in ['multiple_choice', 'true_false', 'select_all', 'matching', 'fill_blank'];
+    }
+
+    function isValidDifficulty(val) {
+      return val in ['easy', 'medium', 'hard'];
+    }
+
+    // ---------------- Health Check (read-only non-sensitive probe) ----------------
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // ---------------- Admin Registry ----------------
+    match /admins/{adminId} {
+      allow get: if isAdmin() || isOwner(adminId);
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // ---------------- Users (Public non-PII) ----------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin() || isContentManager();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        request.resource.data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'departmentLabel', 'roleTitle', 'avatarUrl',
+          'isDemoRecord', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.uid == userId &&
+        isValidString(request.resource.data.displayName, 1, 120) &&
+        isValidRole(request.resource.data.role) &&
+        (
+          (isOwner(userId) && request.resource.data.role == 'employee') ||
+          isAdmin()
+        ) &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isValidId(userId) && (
+        (
+          isOwner(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'departmentLabel', 'roleTitle', 'avatarUrl', 'updatedAt'
+          ]) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          isValidString(request.resource.data.displayName, 1, 120) &&
+          isValidTimestamp(request.resource.data.updatedAt)
+        ) || (
+          isAdmin() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'role', 'departmentLabel', 'roleTitle', 'avatarUrl', 'isDemoRecord', 'updatedAt'
+          ]) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          isValidRole(request.resource.data.role) &&
+          isValidTimestamp(request.resource.data.updatedAt)
+        )
+      );
+
+      allow delete: if false;
+
+      // Private PII subcollection
+      match /private/{docId} {
+        allow get: if docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create, update: if docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          request.resource.data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+          request.resource.data.keys().hasOnly(['uid', 'email', 'employeeCode', 'locationLabel', 'updatedAt']) &&
+          request.resource.data.uid == userId &&
+          isValidString(request.resource.data.email, 3, 200) &&
+          isValidTimestamp(request.resource.data.updatedAt);
+        allow delete: if false;
+      }
+    }
+
+    // ---------------- Product Categories ----------------
+    match /productCategories/{categoryId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        isValidId(categoryId) &&
+        request.resource.data.keys().hasAll(['id', 'titleFa', 'updatedAt']) &&
+        request.resource.data.id == categoryId &&
+        isValidString(request.resource.data.titleFa, 1, 100) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Products ----------------
+    match /products/{productId} {
+      allow get: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+      allow list: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+
+      allow create: if isValidId(productId) &&
+        isContentManager() &&
+        request.resource.data.keys().hasAll(['id', 'name', 'category', 'contentStatus', 'version', 'createdAt', 'updatedAt']) &&
+        request.resource.data.id == productId &&
+        isValidString(request.resource.data.name, 1, 160) &&
+        isValidString(request.resource.data.category, 1, 64) &&
+        (!('shortDescription' in request.resource.data) || isValidString(request.resource.data.shortDescription, 0, 500)) &&
+        (!('description' in request.resource.data) || isValidString(request.resource.data.description, 0, 4000)) &&
+        (!('authorUid' in request.resource.data) || request.resource.data.authorUid == request.auth.uid || isAdmin()) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= 1 &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isValidId(productId) &&
+        isContentManager() &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidString(request.resource.data.name, 1, 160) &&
+        (!('shortDescription' in request.resource.data) || isValidString(request.resource.data.shortDescription, 0, 500)) &&
+        (!('description' in request.resource.data) || isValidString(request.resource.data.description, 0, 4000)) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= resource.data.version &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // ---------------- Questions ----------------
+    match /questions/{questionId} {
+      allow get: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+      allow list: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+
+      allow create: if isValidId(questionId) &&
+        isContentManager() &&
+        request.resource.data.keys().hasAll([
+          'id', 'questionText', 'questionType', 'relatedProductId', 'contentStatus', 'version', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.id == questionId &&
+        isValidString(request.resource.data.questionText, 1, 1200) &&
+        isValidString(request.resource.data.relatedProductId, 1, 100) &&
+        isValidQuestionType(request.resource.data.questionType) &&
+        (!('authorUid' in request.resource.data) || request.resource.data.authorUid == request.auth.uid || isAdmin()) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        (!('difficulty' in request.resource.data) || isValidDifficulty(request.resource.data.difficulty)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= 1 &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isValidId(questionId) &&
+        isContentManager() &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidString(request.resource.data.questionText, 1, 1200) &&
+        isValidString(request.resource.data.relatedProductId, 1, 100) &&
+        isValidQuestionType(request.resource.data.questionType) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= resource.data.version &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // ---------------- Learning Materials ----------------
+    match /learningMaterials/{materialId} {
+      allow get: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+      allow list: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+
+      allow create: if isValidId(materialId) &&
+        isContentManager() &&
+        request.resource.data.keys().hasAll([
+          'id', 'title', 'relatedProductId', 'contentStatus', 'version', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.id == materialId &&
+        isValidString(request.resource.data.title, 1, 200) &&
+        isValidString(request.resource.data.relatedProductId, 1, 100) &&
+        (!('authorUid' in request.resource.data) || request.resource.data.authorUid == request.auth.uid || isAdmin()) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= 1 &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isValidId(materialId) &&
+        isContentManager() &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidString(request.resource.data.title, 1, 200) &&
+        isValidContentStatus(request.resource.data.contentStatus) &&
+        (isAdmin() || isContentManagerEditableStatus(request.resource.data.contentStatus)) &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= resource.data.version &&
+        isValidTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // ---------------- Learning Paths ----------------
+    match /learningPaths/{pathId} {
+      allow get, list: if isSignedIn() && (resource.data.contentStatus == 'Published' || isContentManager());
+      allow create, update: if isValidId(pathId) &&
+        (isAdmin() || (isContentManager() && isContentManagerEditableStatus(request.resource.data.contentStatus)));
+      allow delete: if false;
+    }
+
+    // ---------------- Immutable Content Versions ----------------
+    match /contentVersions/{versionId} {
+      allow get, list: if isContentManager();
+      allow create: if isValidId(versionId) &&
+        isContentManager() &&
+        request.resource.data.keys().hasAll(['id', 'entityType', 'entityId', 'version', 'statusAfter', 'authorUid', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['id', 'entityType', 'entityId', 'version', 'statusAfter', 'summary', 'snapshot', 'authorUid', 'createdAt']) &&
+        request.resource.data.id == versionId &&
+        request.resource.data.entityType in ['product', 'question', 'learning'] &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.version is int &&
+        request.resource.data.version >= 1 &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    // ---------------- Personal Learning Progress & Review Schedules ----------------
+    match /learningProgress/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isOwner(userId) &&
+        isValidId(userId) &&
+        request.resource.data.userId == userId &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    match /reviewSchedules/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isOwner(userId) &&
+        isValidId(userId) &&
+        request.resource.data.userId == userId &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Game Sessions & Results ----------------
+    match /gameSessions/{sessionId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(sessionId) &&
+        isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'in_progress' &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /gameResults/{resultId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---------------- SoliCoins, Ledger & XP (Trusted Server / Admin Only) ----------------
+    match /solicoins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /coinTransactions/{transactionId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(transactionId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll(['id', 'userId', 'type', 'direction', 'amount', 'referenceId', 'createdAt']) &&
+        request.resource.data.id == transactionId &&
+        request.resource.data.type in ['earned', 'spent', 'adjustment'] &&
+        request.resource.data.direction in ['credit', 'debit'] &&
+        request.resource.data.amount is int &&
+        request.resource.data.amount > 0 &&
+        isValidString(request.resource.data.referenceId, 3, 160) &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    match /userLevels/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------------- Achievements & Missions ----------------
+    match /achievements/{achievementId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(achievementId);
+      allow delete: if false;
+    }
+
+    match /userAchievements/{docId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /missions/{missionId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(missionId);
+      allow delete: if false;
+    }
+
+    match /userMissions/{docId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------------- Competitions, Duels, Teams, Campaigns & Leaderboards ----------------
+    match /competitions/{competitionId} {
+      allow get, list: if isSignedIn() && (resource.data.status != 'draft' || isAdmin());
+      allow create, update: if isAdmin() && isValidId(competitionId);
+      allow delete: if false;
+    }
+
+    match /duels/{duelId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.challengerId == request.auth.uid ||
+        resource.data.opponentId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(duelId) &&
+        isSignedIn() &&
+        request.resource.data.challengerId == request.auth.uid &&
+        request.resource.data.opponentId != request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.status == 'pending' &&
+        resource.data.opponentId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        request.resource.data.status in ['accepted', 'rejected'] &&
+        isValidTimestamp(request.resource.data.updatedAt)
+      );
+      allow delete: if false;
+    }
+
+    match /teams/{teamId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(teamId) &&
+        isSignedIn() &&
+        request.resource.data.createdByUserId == request.auth.uid &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.createdByUserId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nameFa', 'description', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /campaigns/{campaignId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(campaignId);
+      allow delete: if false;
+    }
+
+    match /leaderboards/{snapshotId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(snapshotId);
+      allow delete: if false;
+    }
+
+    // ---------------- Notifications ----------------
+    match /notifications/{notificationId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && isValidId(notificationId);
+      allow update: if isSignedIn() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt']) &&
+        request.resource.data.isRead is bool;
+      allow delete: if false;
+    }
+
+    // ---------------- Audit Activity Logs (Append-Only) ----------------
+    match /activityLogs/{logId} {
+      allow get, list: if isContentManager();
+      allow create: if isValidId(logId) &&
+        isContentManager() &&
+        request.resource.data.keys().hasAll(['id', 'actorUid', 'actorRole', 'entityType', 'action', 'createdAt']) &&
+        request.resource.data.id == logId &&
+        request.resource.data.actorUid == request.auth.uid &&
+        isValidRole(request.resource.data.actorRole) &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    // ---------------- System Settings & Migration Reports ----------------
+    match /systemSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(settingId);
+      allow delete: if false;
+    }
+
+    match /migrationReports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(reportId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll([
+          'id', 'executedByUid', 'dryRun', 'totalAttempted', 'totalWritten', 'totalSkipped', 'totalErrors', 'createdAt'
+        ]) &&
+        request.resource.data.id == reportId &&
+        request.resource.data.executedByUid == request.auth.uid &&
+        request.resource.data.dryRun is bool &&
+        request.resource.data.totalAttempted is int &&
+        request.resource.data.totalAttempted >= 0 &&
+        request.resource.data.totalWritten is int &&
+        request.resource.data.totalWritten >= 0 &&
+        request.resource.data.totalSkipped is int &&
+        request.resource.data.totalSkipped >= 0 &&
+        request.resource.data.totalErrors is int &&
+        request.resource.data.totalErrors >= 0 &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    // ---------------- Phase 9: Feedback & Issue Reporting ----------------
+    match /feedbackReports/{reportId} {
+      allow get: if isSignedIn() && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId) &&
+        isSignedIn() &&
+        request.resource.data.keys().hasAll([
+          'id', 'category', 'description', 'reporterUid', 'reporterName', 'status', 'createdAt'
+        ]) &&
+        request.resource.data.id == reportId &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        request.resource.data.category in [
+          'technical', 'product_info', 'question_answer', 'usability', 'suggestion'
+        ] &&
+        isValidString(request.resource.data.description, 5, 2000) &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isValidId(reportId) &&
+        isAdmin() &&
+        request.resource.data.reporterUid == resource.data.reporterUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.status in ['open', 'in_review', 'assigned', 'resolved', 'wont_fix'] &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Phase 9: Pilot Management Configs ----------------
+    match /pilotConfigs/{pilotId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(pilotId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll(['id', 'name', 'status', 'updatedAt']) &&
+        request.resource.data.id == pilotId &&
+        isValidString(request.resource.data.name, 1, 160) &&
+        request.resource.data.status in ['planning', 'active', 'paused', 'completed'] &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Phase 9: UAT Scenario Tracking ----------------
+    match /uatScenarios/{scenarioId} {
+      allow get, list: if isContentManager();
+      allow create, update: if isValidId(scenarioId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll(['id', 'role', 'status', 'updatedAt']) &&
+        request.resource.data.id == scenarioId &&
+        isValidRole(request.resource.data.role) &&
+        request.resource.data.status in ['not_tested', 'pass', 'fail', 'blocked'] &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Phase 10: Controlled Pilot Participants ----------------
+    match /pilotParticipants/{participantId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(participantId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll([
+          'id', 'displayName', 'registrationStatus', 'invitationStatus', 'participationStatus', 'completionStatus', 'updatedAt'
+        ]) &&
+        request.resource.data.id == participantId &&
+        request.resource.data.isSynthetic == false &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // ---------------- Phase 10: Pilot Assessments (Baseline Locked) ----------------
+    match /pilotAssessments/{attemptId} {
+      allow get, list: if isSignedIn() && (resource.data.participantId == request.auth.uid || isAdmin());
+      allow create: if isValidId(attemptId) &&
+        isSignedIn() &&
+        request.resource.data.keys().hasAll([
+          'id', 'pilotId', 'participantId', 'phase', 'totalQuestions', 'correctCount', 'scorePercent', 'locked', 'createdAt'
+        ]) &&
+        request.resource.data.id == attemptId &&
+        request.resource.data.participantId == request.auth.uid &&
+        request.resource.data.phase in ['baseline', 'post', 'retention'] &&
+        request.resource.data.scorePercent is int &&
+        request.resource.data.scorePercent >= 0 &&
+        request.resource.data.scorePercent <= 100 &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    // ---------------- Phase 10: Experience Surveys (Anonymous-Safe) ----------------
+    match /pilotSurveys/{surveyId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(surveyId) &&
+        isSignedIn() &&
+        request.resource.data.keys().hasAll(['id', 'pilotId', 'isAnonymous', 'ratings', 'createdAt']) &&
+        request.resource.data.id == surveyId &&
+        request.resource.data.isAnonymous is bool &&
+        (!request.resource.data.isAnonymous || !('participantId' in request.resource.data)) &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+
+    // ---------------- Phase 10: Documented Rollout Decisions ----------------
+    match /pilotDecisions/{decisionId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(decisionId) &&
+        isAdmin() &&
+        request.resource.data.keys().hasAll([
+          'id', 'pilotId', 'decision', 'outcomeClassification', 'rationale', 'approvedByName', 'explicitlyConfirmed', 'createdAt'
+        ]) &&
+        request.resource.data.id == decisionId &&
+        request.resource.data.explicitlyConfirmed == true &&
+        request.resource.data.decision in [
+          'extend_pilot', 'improve_and_repeat', 'expand_selected_units', 'approve_broader_deployment', 'stop_pending_corrections'
+        ] &&
+        isValidString(request.resource.data.rationale, 10, 4000) &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update, delete: if false;
+    }
+  }
+}

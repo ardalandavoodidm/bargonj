@@ -1,0 +1,22 @@
+# BARGONJ HTTP-Only Bootstrap Template (used strictly by scripts/ssl-init.sh)
+# Serves ACME challenge for initial Let's Encrypt certificate issuance without TLS files.
+
+server {
+    listen 80;
+    server_name ${APP_DOMAIN};
+    server_tokens off;
+
+    location = /nginx-health {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "ok\n";
+    }
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 503 "SSL bootstrap in progress. Run scripts/ssl-init.sh to issue certificates.";
+    }
+}
